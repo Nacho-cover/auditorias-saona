@@ -566,6 +566,7 @@
           </tbody>
         </table>
         </div>
+        <div id="semCmpResumenAnio" style="margin-top:12px; font-size:13px; line-height:1.6;"></div>
         <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:14px; padding:10px 12px; background:var(--bg); border:2px dashed var(--border); border-radius:8px;">
           <strong style="font-size:13px; white-space:nowrap;">📊 Subir Excel de venta sugerida del año anterior</strong>
           <input type="file" id="semCmpVsFile" accept=".xlsx,.xls" style="flex:1 1 220px; font-size:12px;">
@@ -3274,12 +3275,44 @@ async function leerExcelVsAnioAnterior(file){
     if(!hechos.length) throw new Error('no encuentro Madnum ni Salamanca con cifras');
     st.style.color = 'var(--good)';
     st.textContent = `${file.name}: leído ${hechos.join(' y ')}. Es lectura automática: revisa los números antes de guardar.`;
+    pintarResumenAnio();
   }catch(err){
     console.error(err);
     st.style.color = 'var(--bad)';
     st.textContent = `${file.name}: no se pudo leer (${err.message}).`;
   }
 }
+
+function pintarResumenAnio(){
+  const box = document.getElementById('semCmpResumenAnio');
+  if(!box) return;
+  const num = (id) => {
+    const e = document.getElementById(id);
+    if(!e) return null;
+    const t = String(e.value || '').trim().replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+    const n = parseFloat(t);
+    return Number.isFinite(n) ? n : null;
+  };
+  const vp = (a, b) => (a != null && b) ? ((a / b - 1) * 100) : null;
+  const tx = (v) => v == null ? 'n/d' : (v > 0 ? '+' : '') + v.toFixed(1).replace('.', ',') + ' %';
+  box.innerHTML = '';
+  CMP_LOCALES.forEach(nom => {
+    const loc = semLocales.find(l => quitarAcentos(l.nombre).includes(quitarAcentos(nom)));
+    if(!loc) return;
+    const cli = num(`semv_${loc.id}_clientes`), ven = num(`semv_${loc.id}_ventas`);
+    const cliA = num(`semcmp_${nom}_clientes`), venA = num(`semcmp_${nom}_ventas`);
+    const udsA = num(`semcmp_${nom}_vsUds`), eurA = num(`semcmp_${nom}_vsEuros`);
+    const udsN = num(`semvs_${loc.id}_total_uds`), eurN = num(`semvs_${loc.id}_total_euros`);
+    const icN = (cli && ven) ? ven / cli : null, icA = (cliA && venA) ? venA / cliA : null;
+    const p = document.createElement('div');
+    p.innerHTML = `<strong>${nom}</strong> vs año anterior → clientes ${tx(vp(cli, cliA))} · ventas ${tx(vp(ven, venA))} · IC ${tx(vp(icN, icA))} · venta sugerida uds ${tx(vp(udsN, udsA))} · venta sugerida € ${tx(vp(eurN, eurA))}`;
+    box.appendChild(p);
+  });
+}
+document.addEventListener('input', e => {
+  const id = (e.target && e.target.id) || '';
+  if(/^(semcmp_|semv_|semvs_)/.test(id)) pintarResumenAnio();
+});
 
 function recogerComparablesSemanal(){
   const num = (id) => {
@@ -3314,6 +3347,7 @@ function cargarComparablesSemanal(filas){
   });
   if(rot.length){ semCmpRot = { filas: rot, resumen: null }; }
   pintarResumenRotacion();
+  pintarResumenAnio();
   const st = document.getElementById('semCmpRotStatus');
   if(st && rot.length){ st.style.color = 'var(--muted)'; st.textContent = 'Rotación ya guardada en este informe. Si subes otro CSV, se sustituye.'; }
 }
