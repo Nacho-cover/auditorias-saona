@@ -567,6 +567,11 @@
         </table>
         </div>
         <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:14px; padding:10px 12px; background:var(--bg); border:2px dashed var(--border); border-radius:8px;">
+          <strong style="font-size:13px; white-space:nowrap;">📊 Subir Excel de venta sugerida del año anterior</strong>
+          <input type="file" id="semCmpVsFile" accept=".xlsx,.xls" style="flex:1 1 220px; font-size:12px;">
+          <span id="semCmpVsStatus" style="font-size:12px; color:var(--muted); flex-basis:100%;">Power BI → tabla de Venta sugerida → filtra año anterior, la misma semana, y locales Madnum y Salamanca → "···" → Exportar datos → Excel.</span>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:14px; padding:10px 12px; background:var(--bg); border:2px dashed var(--border); border-radius:8px;">
           <strong style="font-size:13px; white-space:nowrap;">🪑 Subir CSV de reservas de Cover</strong>
           <input type="file" id="semCmpRotFile" accept=".csv" style="flex:1 1 220px; font-size:12px;">
           <span id="semCmpRotStatus" style="font-size:12px; color:var(--muted); flex-basis:100%;">Descárgalo de Cover (informe de reservas de la semana, todos los restaurantes) y súbelo aquí.</span>
@@ -3161,7 +3166,8 @@ function renderMermasTop(){
    --------------------------------------------------------------- */
 const CMP_LOCALES = ['Madnum','Salamanca'];
 const CMP_ESTADOS_ATENDIDOS = ['sentada','liberada','limpiar','postre','cuenta solicitada','llegada'];
-let semCmpRot = null; // { filas: [...filas listas para guardar...], resumen: {...} }
+let semCmpRot = null;
+let semCmpVs = {}; // { Madnum: [{categoria,uds,kpi,euros}], Salamanca: [...] } del año anterior // { filas: [...filas listas para guardar...], resumen: {...} }
 
 function calcularRotacionCover(texto){
   const filas = tokenizarCSV(texto.replace(/^\uFEFF/, ''), ';');
@@ -3245,6 +3251,36 @@ async function leerCsvRotacion(file){
   }
 }
 
+async function leerExcelVsAnioAnterior(file){
+  const st = document.getElementById('semCmpVsStatus');
+  try{
+    st.style.color = 'var(--muted)'; st.textContent = 'Cargando el lector de Excel…';
+    await ensureXlsxLoaded();
+    const libro = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const filas = XLSX.utils.sheet_to_json(libro.Sheets[libro.SheetNames[0]], { header: 1, defval: null });
+    const datos = parseVentaSugeridaExcel(filas);
+    const hechos = [];
+    CMP_LOCALES.forEach(l => {
+      const f = datos.find(d => quitarAcentos(d.localTexto).includes(quitarAcentos(l)));
+      if(!f) return;
+      const cats = f.categorias.filter(c => CATEGORIAS_VENTA_SUGERIDA.includes(c.categoria) && (c.uds != null || c.kpi != null || c.euros != null));
+      if(!cats.length) return;
+      semCmpVs[l] = cats;
+      const uds = cats.reduce((a, c) => a + (c.uds || 0), 0), eur = cats.reduce((a, c) => a + (c.euros || 0), 0);
+      const u = document.getElementById(`semcmp_${l}_vsUds`), e = document.getElementById(`semcmp_${l}_vsEuros`);
+      if(u) u.value = String(uds); if(e) e.value = eur.toFixed(2).replace('.', ',');
+      hechos.push(l);
+    });
+    if(!hechos.length) throw new Error('no encuentro Madnum ni Salamanca con cifras');
+    st.style.color = 'var(--good)';
+    st.textContent = `${file.name}: leído ${hechos.join(' y ')}. Es lectura automática: revisa los números antes de guardar.`;
+  }catch(err){
+    console.error(err);
+    st.style.color = 'var(--bad)';
+    st.textContent = `${file.name}: no se pudo leer (${err.message}).`;
+  }
+}
+
 function recogerComparablesSemanal(){
   const num = (id) => {
     const e = document.getElementById(id);
@@ -3259,19 +3295,21 @@ function recogerComparablesSemanal(){
     if(cli != null || ven != null) filas.push({ local: l, tipo: 'anio_anterior', clave: 'semana', v1: cli, v2: ven, v3: null, detalle: null });
     const uds = num(`semcmp_${l}_vsUds`), eur = num(`semcmp_${l}_vsEuros`);
     if(uds != null || eur != null) filas.push({ local: l, tipo: 'vs_anio_anterior', clave: 'semana', v1: uds, v2: eur, v3: null, detalle: null });
+    (semCmpVs[l] || []).forEach(c => filas.push({ local: l, tipo: 'vs_anio_anterior', clave: c.categoria, v1: c.uds, v2: c.euros, v3: c.kpi, detalle: null }));
   });
   if(semCmpRot) semCmpRot.filas.forEach(f => filas.push(f));
   return filas;
 }
 
 function cargarComparablesSemanal(filas){
-  semCmpRot = null;
+  semCmpRot = null; semCmpVs = {};
   CMP_LOCALES.forEach(l => ['clientes','ventas','vsUds','vsEuros'].forEach(c => { const e = document.getElementById(`semcmp_${l}_${c}`); if(e) e.value = ''; }));
   const set = (l, c, v) => { const e = document.getElementById(`semcmp_${l}_${c}`); if(e && v != null) e.value = String(v).replace('.', ','); };
   const rot = [];
   (filas || []).forEach(f => {
     if(f.tipo === 'anio_anterior'){ set(f.local, 'clientes', f.v1); set(f.local, 'ventas', f.v2); }
-    else if(f.tipo === 'vs_anio_anterior'){ set(f.local, 'vsUds', f.v1); set(f.local, 'vsEuros', f.v2); }
+    else if(f.tipo === 'vs_anio_anterior' && f.clave === 'semana'){ set(f.local, 'vsUds', f.v1); set(f.local, 'vsEuros', f.v2); }
+    else if(f.tipo === 'vs_anio_anterior'){ (semCmpVs[f.local] ||= []).push({ categoria: f.clave, uds: f.v1, euros: f.v2, kpi: f.v3 }); }
     else if(f.tipo === 'rotacion') rot.push({ local: f.local, tipo: f.tipo, clave: f.clave, v1: f.v1, v2: f.v2, v3: f.v3, detalle: f.detalle });
   });
   if(rot.length){ semCmpRot = { filas: rot, resumen: null }; }
@@ -3283,6 +3321,8 @@ function cargarComparablesSemanal(filas){
 document.addEventListener('DOMContentLoaded', () => {
   const inp = document.getElementById('semCmpRotFile');
   if(inp) inp.addEventListener('change', e => { if(e.target.files[0]) leerCsvRotacion(e.target.files[0]); });
+  const inpVs = document.getElementById('semCmpVsFile');
+  if(inpVs) inpVs.addEventListener('change', e => { if(e.target.files[0]) leerExcelVsAnioAnterior(e.target.files[0]); });
 });
 
 function renderSemReservas(){
