@@ -373,6 +373,7 @@
       <a href="#sec-datos">Datos generales</a>
       <a href="#sec-sem-ventas">Ventas e IC</a>
       <a href="#sec-sem-ventasug">Venta sugerida</a>
+      <a href="#sec-sem-comparables">Comparables Madnum/Salamanca</a>
       <a href="#sec-sem-compras">Compras y mermas</a>
       <a href="#sec-sem-facturas">Facturas pendientes</a>
       <a href="#sec-sem-reservas">Reservas y walk-ins</a>
@@ -550,6 +551,26 @@
           <thead><tr><th style="text-align:left;">Local</th><th style="text-align:left;">Categoría</th><th>Sem. ant.</th><th>Uds.</th><th>KPI %</th><th>€</th><th style="width:13%;">Venta local (mes) €</th><th>% s/venta</th></tr></thead>
           <tbody></tbody>
         </table>
+        </div>
+      </section>
+
+      <section class="card" id="sec-sem-comparables">
+        <h2>Comparables Madnum y Salamanca (año anterior y rotación de mesas)</h2>
+        <p class="desc">Solo para Madnum y Salamanca. Escribe lo del mismo periodo del año pasado y sube el informe de reservas de Cover (el CSV "report_reserv_stats_basic") con TODA la compañía: la app calcula la rotación de mesas y la compara con el resto de locales. Todo es opcional.</p>
+        <div class="table-wrap-scroll" style="overflow-x:auto;">
+        <table class="datatable" id="tblSemComparables">
+          <thead><tr><th style="text-align:left;">Local</th><th>Clientes año anterior</th><th>Ventas año anterior €</th><th>Venta sugerida año ant. (uds)</th><th>Venta sugerida año ant. €</th></tr></thead>
+          <tbody>
+            <tr><td style="font-weight:600;">Madnum</td><td><input type="text" inputmode="decimal" id="semcmp_Madnum_clientes"></td><td><input type="text" inputmode="decimal" id="semcmp_Madnum_ventas"></td><td><input type="text" inputmode="decimal" id="semcmp_Madnum_vsUds"></td><td><input type="text" inputmode="decimal" id="semcmp_Madnum_vsEuros"></td></tr>
+            <tr><td style="font-weight:600;">Salamanca</td><td><input type="text" inputmode="decimal" id="semcmp_Salamanca_clientes"></td><td><input type="text" inputmode="decimal" id="semcmp_Salamanca_ventas"></td><td><input type="text" inputmode="decimal" id="semcmp_Salamanca_vsUds"></td><td><input type="text" inputmode="decimal" id="semcmp_Salamanca_vsEuros"></td></tr>
+          </tbody>
+        </table>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:14px; padding:10px 12px; background:var(--bg); border:2px dashed var(--border); border-radius:8px;">
+          <strong style="font-size:13px; white-space:nowrap;">🪑 Subir CSV de reservas de Cover</strong>
+          <input type="file" id="semCmpRotFile" accept=".csv" style="flex:1 1 220px; font-size:12px;">
+          <span id="semCmpRotStatus" style="font-size:12px; color:var(--muted); flex-basis:100%;">Descárgalo de Cover (informe de reservas de la semana, todos los restaurantes) y súbelo aquí.</span>
+          <div id="semCmpRotResumen" style="width:100%; font-size:13px;"></div>
         </div>
       </section>
 
@@ -3129,6 +3150,140 @@ function renderMermasTop(){
     tbody.appendChild(tr);
   });
 }
+
+/* ---------------------------------------------------------------
+   Comparables Madnum y Salamanca: año anterior + rotación de mesas.
+   Rotación = usos de mesa ÷ mesas distintas del local ÷ días del informe,
+   contando solo reservas atendidas del CSV de Cover (no incluye
+   clientes sin reserva, así que se queda corta; sirve para comparar
+   locales entre sí). Se compara con la media y la mediana de todos los
+   locales con 10 mesas o más. Todo se guarda en informe_semanal_comparables.
+   --------------------------------------------------------------- */
+const CMP_LOCALES = ['Madnum','Salamanca'];
+const CMP_ESTADOS_ATENDIDOS = ['sentada','liberada','limpiar','postre','cuenta solicitada','llegada'];
+let semCmpRot = null; // { filas: [...filas listas para guardar...], resumen: {...} }
+
+function calcularRotacionCover(texto){
+  const filas = tokenizarCSV(texto.replace(/^\uFEFF/, ''), ';');
+  if(filas.length < 2) throw new Error('El archivo está vacío');
+  const cab = filas[0].map(h => quitarAcentos(String(h).trim()));
+  const iF = cab.indexOf('fecha'), iE = cab.indexOf('estado'), iT = cab.indexOf('turno'),
+        iP = cab.indexOf('personas'), iR = cab.indexOf('restaurante'), iM = cab.indexOf('mesa');
+  if([iF,iE,iT,iP,iR,iM].some(i => i < 0)) throw new Error('No parece el informe de reservas de Cover (faltan columnas)');
+  const rest = {}; const fechas = new Set();
+  for(let k = 1; k < filas.length; k++){
+    const f = filas[k];
+    if(!f || f.length <= iM) continue;
+    if(!CMP_ESTADOS_ATENDIDOS.includes(quitarAcentos(String(f[iE]).trim()))) continue;
+    const tokens = String(f[iM]).split(',').map(t => t.replace(/[.\s]/g, '')).filter(Boolean);
+    if(!tokens.length) continue;
+    const nom = String(f[iR]).trim();
+    const r = rest[nom] || (rest[nom] = { mesas: new Set(), usos: 0, reservas: 0, dias: {} });
+    tokens.forEach(t => r.mesas.add(t));
+    r.usos += tokens.length; r.reservas++;
+    const turno = quitarAcentos(String(f[iT]).trim()) === 'cena' ? 'Cena' : 'Comida';
+    const clave = String(f[iF]).trim() + '|' + turno;
+    const d = r.dias[clave] || (r.dias[clave] = [0, 0, 0]);
+    d[0]++; d[1] += tokens.length; d[2] += Number(f[iP]) || 0;
+    fechas.add(String(f[iF]).trim());
+  }
+  const nDias = fechas.size;
+  if(!nDias) throw new Error('No hay reservas atendidas en el archivo');
+  const lista = Object.entries(rest)
+    .map(([nombre, r]) => ({ nombre, mesas: r.mesas.size, usos: r.usos, reservas: r.reservas, dias: r.dias, rot: r.usos / r.mesas.size / nDias }))
+    .filter(r => r.mesas >= 10)
+    .sort((a, b) => b.rot - a.rot);
+  if(!lista.length) throw new Error('No hay restaurantes con datos suficientes');
+  const media = lista.reduce((a, r) => a + r.rot, 0) / lista.length;
+  const orden = lista.map(r => r.rot).sort((a, b) => a - b);
+  const mid = Math.floor(orden.length / 2);
+  const mediana = orden.length % 2 ? orden[mid] : (orden[mid - 1] + orden[mid]) / 2;
+  const redondea = (n, d) => Math.round(n * Math.pow(10, d)) / Math.pow(10, d);
+  const out = [];
+  CMP_LOCALES.forEach(nombre => {
+    const pos = lista.findIndex(r => quitarAcentos(r.nombre).includes(quitarAcentos(nombre)));
+    if(pos < 0) return;
+    const r = lista[pos];
+    out.push({
+      local: nombre, tipo: 'rotacion', clave: 'semana',
+      v1: redondea(r.rot, 3), v2: redondea(media, 3), v3: pos + 1,
+      detalle: { mesas: r.mesas, usos: r.usos, reservas: r.reservas, dias: nDias,
+                 mediana: redondea(mediana, 3), n_restaurantes: lista.length,
+                 pct_vs_media: redondea((r.rot / media - 1) * 100, 1), por_dia: r.dias },
+    });
+  });
+  if(!out.length) throw new Error('No he encontrado Madnum ni Salamanca en el archivo');
+  return { filas: out, resumen: { media, mediana, n: lista.length, nDias } };
+}
+
+function pintarResumenRotacion(){
+  const box = document.getElementById('semCmpRotResumen');
+  if(!box) return;
+  box.innerHTML = '';
+  if(!semCmpRot) return;
+  semCmpRot.filas.forEach(f => {
+    const d = f.detalle;
+    const p = document.createElement('div');
+    p.textContent = `${f.local}: ${String(f.v1).replace('.', ',')} usos por mesa y día · media compañía ${String(f.v2).replace('.', ',')} (${d.pct_vs_media > 0 ? '+' : ''}${String(d.pct_vs_media).replace('.', ',')} %) · puesto ${f.v3} de ${d.n_restaurantes}`;
+    box.appendChild(p);
+  });
+}
+
+async function leerCsvRotacion(file){
+  const st = document.getElementById('semCmpRotStatus');
+  try{
+    st.style.color = 'var(--muted)'; st.textContent = 'Leyendo el archivo…';
+    const res = calcularRotacionCover(await file.text());
+    semCmpRot = res;
+    pintarResumenRotacion();
+    st.style.color = 'var(--good)';
+    st.textContent = `${file.name}: ${res.resumen.n} restaurantes comparados, ${res.resumen.nDias} días. Es lectura automática: revisa los números antes de guardar.`;
+  }catch(err){
+    console.error(err);
+    st.style.color = 'var(--bad)';
+    st.textContent = `${file.name}: no se pudo leer (${err.message}).`;
+  }
+}
+
+function recogerComparablesSemanal(){
+  const num = (id) => {
+    const e = document.getElementById(id);
+    if(!e) return null;
+    const t = String(e.value || '').trim().replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+    const n = parseFloat(t);
+    return Number.isFinite(n) ? n : null;
+  };
+  const filas = [];
+  CMP_LOCALES.forEach(l => {
+    const cli = num(`semcmp_${l}_clientes`), ven = num(`semcmp_${l}_ventas`);
+    if(cli != null || ven != null) filas.push({ local: l, tipo: 'anio_anterior', clave: 'semana', v1: cli, v2: ven, v3: null, detalle: null });
+    const uds = num(`semcmp_${l}_vsUds`), eur = num(`semcmp_${l}_vsEuros`);
+    if(uds != null || eur != null) filas.push({ local: l, tipo: 'vs_anio_anterior', clave: 'semana', v1: uds, v2: eur, v3: null, detalle: null });
+  });
+  if(semCmpRot) semCmpRot.filas.forEach(f => filas.push(f));
+  return filas;
+}
+
+function cargarComparablesSemanal(filas){
+  semCmpRot = null;
+  CMP_LOCALES.forEach(l => ['clientes','ventas','vsUds','vsEuros'].forEach(c => { const e = document.getElementById(`semcmp_${l}_${c}`); if(e) e.value = ''; }));
+  const set = (l, c, v) => { const e = document.getElementById(`semcmp_${l}_${c}`); if(e && v != null) e.value = String(v).replace('.', ','); };
+  const rot = [];
+  (filas || []).forEach(f => {
+    if(f.tipo === 'anio_anterior'){ set(f.local, 'clientes', f.v1); set(f.local, 'ventas', f.v2); }
+    else if(f.tipo === 'vs_anio_anterior'){ set(f.local, 'vsUds', f.v1); set(f.local, 'vsEuros', f.v2); }
+    else if(f.tipo === 'rotacion') rot.push({ local: f.local, tipo: f.tipo, clave: f.clave, v1: f.v1, v2: f.v2, v3: f.v3, detalle: f.detalle });
+  });
+  if(rot.length){ semCmpRot = { filas: rot, resumen: null }; }
+  pintarResumenRotacion();
+  const st = document.getElementById('semCmpRotStatus');
+  if(st && rot.length){ st.style.color = 'var(--muted)'; st.textContent = 'Rotación ya guardada en este informe. Si subes otro CSV, se sustituye.'; }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const inp = document.getElementById('semCmpRotFile');
+  if(inp) inp.addEventListener('change', e => { if(e.target.files[0]) leerCsvRotacion(e.target.files[0]); });
+});
 
 function renderSemReservas(){
   syncSemTable('#tblSemReservas tbody', l => {
@@ -6023,7 +6178,10 @@ async function guardarInformeSemanal(){
     }
 
     const withInforme = (arr) => arr.map(x => ({ ...x, informe_id: informeId }));
+    let comparablesSem = [];
+    try{ comparablesSem = recogerComparablesSemanal(); }catch(e){ console.error(e); }
     const tablasTodas = [
+      { nombre: 'informe_semanal_comparables', datos: comparablesSem },
       { nombre: 'informe_semanal_ventas', datos: ventas },
       { nombre: 'informe_semanal_venta_sugerida', datos: ventaSugerida },
       { nombre: 'informe_semanal_compras', datos: compras },
@@ -6107,6 +6265,13 @@ async function cargarInformeSemanalParaEditar(id){
       return;
     }
 
+    // Comparables Madnum/Salamanca (tabla nueva): si falla, el resto del informe carga igual.
+    let comparablesFilas = [];
+    try{
+      const rc = await fetch(`${SUPABASE_URL}/rest/v1/informe_semanal_comparables?informe_id=eq.${id}`, { headers });
+      if(rc.ok) comparablesFilas = await rc.json();
+    }catch(e){ console.error(e); }
+
     editandoInformeId = id;
     document.getElementById('f_tipo').value = 'informe_semanal';
     onTipoChange();
@@ -6179,6 +6344,8 @@ async function cargarInformeSemanalParaEditar(id){
       setVal(`semva_${lid}_puntosCriticos`, r.puntos_criticos);
       setVal(`semSaonaRev_${lid}_texto`, r.saona_reviews_texto);
     });
+
+    try{ cargarComparablesSemanal(comparablesFilas); }catch(e){ console.error(e); }
 
     const vsPorLocal = {};
     ventaSugerida.forEach(r => { (vsPorLocal[r.local] ||= []).push(r); });
